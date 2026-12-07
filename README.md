@@ -34,9 +34,16 @@ the cosmic widget set and the `cosmic-theme` palette. It drives the
 
 ```bash
 # libcosmic needs these headers even when it will run under X11.
+# libxkbcommon-x11-dev is not redundant with libxkbcommon-dev: winit's X11
+# backend dlopens libxkbcommon-x11.so at runtime, so the build succeeds
+# without it and the app panics on the first frame instead.
+# adwaita-icon-theme supplies the icon theme the app selects by default;
+# without it the icons are simply absent.
 sudo apt-get install -y pkg-config cmake clang \
-  libwayland-dev libxkbcommon-dev libfontconfig-dev libfreetype-dev \
-  libinput-dev libudev-dev libgbm-dev libegl1-mesa-dev libssl-dev
+  libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
+  libfontconfig-dev libfreetype-dev \
+  libinput-dev libudev-dev libgbm-dev libegl1-mesa-dev libssl-dev \
+  adwaita-icon-theme
 
 cargo build --release
 cargo run --release
