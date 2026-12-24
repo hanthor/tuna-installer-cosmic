@@ -109,11 +109,23 @@ pub fn offline_images(stores: &[String]) -> HashSet<String> {
 }
 
 /// Write the recipe 0600 under XDG_RUNTIME_DIR (it may hold secrets).
+///
+/// XDG_RUNTIME_DIR is the per-user 0700 directory the session manager
+/// provides. There is deliberately no /tmp fallback: /tmp is world-writable,
+/// so another local user could pre-create `tuna-installer/` there and swap
+/// the recipe that fisherman, run as root, reads.
 pub fn write_recipe(json: &str) -> std::io::Result<std::path::PathBuf> {
     use std::io::Write;
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 
-    let base = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
+    let base = std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "XDG_RUNTIME_DIR is not set; refusing to write the install recipe to a shared directory",
+            )
+        })?;
     let dir = Path::new(&base).join("tuna-installer");
     std::fs::DirBuilder::new()
         .recursive(true)
@@ -128,4 +140,29 @@ pub fn write_recipe(json: &str) -> std::io::Result<std::path::PathBuf> {
         .open(&path)?;
     f.write_all(json.as_bytes())?;
     Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write_recipe;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn recipe_stays_under_runtime_dir() {
+        // One test on purpose: it mutates a process-wide env var.
+        let run = std::env::temp_dir().join(format!("tuna-recipe-{}", std::process::id()));
+        std::fs::create_dir_all(&run).unwrap();
+        std::env::set_var("XDG_RUNTIME_DIR", &run);
+
+        let path = write_recipe("{}").unwrap();
+        assert!(path.starts_with(&run));
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+
+        // With no runtime dir the recipe must not fall back to shared /tmp.
+        std::env::remove_var("XDG_RUNTIME_DIR");
+        assert!(write_recipe("{}").is_err());
+
+        let _ = std::fs::remove_dir_all(&run);
+    }
 }
